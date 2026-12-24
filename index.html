@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فصلي</title>
+<style>
+body{margin:0 auto;max-width:640px;padding:16px;background:#fafbfc;color:#1f2933;font:16px/1.8 Cairo,Tahoma,sans-serif}
+section{background:#fff;border:1px solid #edf0f4;border-radius:18px;padding:16px;margin:14px 0;box-shadow:0 4px 18px #1f29330d}
+button,input,textarea{font:inherit;border:1px solid #d9dde3;border-radius:10px;padding:8px 14px;background:#fff;box-sizing:border-box;max-width:100%}
+button{cursor:pointer;font-weight:700}.on,.go{background:#2563eb;color:#fff}input,textarea{width:100%;margin:4px 0}
+.st{border-top:1px solid #edf0f4;padding:10px 0}.code{font-size:2rem;letter-spacing:6px;direction:ltr;text-align:center;color:#2563eb}p{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>📚 فصلي</h1>
+<div id="err" role="alert"></div>
+<div id="app">بيحمّل...</div>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import {getAuth,onAuthStateChanged,signInAnonymously,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import {getFirestore,doc,collection,query,where,getDocs,getDoc,setDoc,updateDoc,deleteDoc,onSnapshot} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+
+// لو ظهر خطأ في المفتاح، الصق firebaseConfig من Firebase مكان ده
+const firebaseConfig={
+  apiKey:"AIzaSyANDLx2iNkJ-Fp5Ya-l4qJO0TqS4W29Iow",
+  authDomain:"fasli2027.firebaseapp.com",
+  projectId:"fasli2027",
+  storageBucket:"fasli2027.firebasestorage.app",
+  messagingSenderId:"50384696442",
+  appId:"1:50384696442:web:91e26791656754c5d637c3"
+};
+const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
+let user=null,code=null,cls=null,students=[],priv={},me=null,subs=[];
+const $=id=>document.getElementById(id);
+const v=id=>$(id).value.trim();
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=()=>new Date().toLocaleDateString('en-CA');
+const btn=(a,id,t,on)=>`<button class="${on?'on':''}" data-a="${a}" data-id="${esc(id)}">${t}</button>`;
+const fail=e=>{$('err').textContent='حصل خطأ: '+(e.code||e.message)};
+const cref=()=>doc(db,'classes',code);
+const sref=id=>doc(db,'classes',code,'students',id);
+const isTeacher=()=>user&&!user.isAnonymous;
+const points=s=>(s.scores||[]).reduce((a,b)=>a+b,0)+(cls.lessons||[]).filter(l=>l.q&&s.ans?.[l.id]===l.a).length*5;
+const watch=(ref,fn)=>subs.push(onSnapshot(ref,fn,fail));
+function stop(){subs.forEach(f=>f());subs=[];cls=me=null;students=[];priv={}}
+
+function open(c){stop();code=c;
+  watch(cref(),x=>{cls=x.data();render();publishBoard()});
+  if(isTeacher()){
+    watch(collection(db,'classes',code,'students'),q=>{students=q.docs.map(d=>({...d.data(),id:d.id}));render();publishBoard()});
+    watch(collection(db,'classes',code,'private'),q=>{priv={};q.docs.forEach(d=>priv[d.id]=d.data());render()});
+  }else watch(sref(user.uid),x=>{me=x.data()||false;render()});
+}
+// الطلاب مش بيشوفوا بيانات بعض، فالمدرس بينشر الأسماء والنقاط بس
+function publishBoard(){
+  if(!isTeacher()||!cls)return;
+  const board=students.filter(s=>s.ok).map(s=>({n:s.name,p:points(s)})).sort((a,b)=>b.p-a.p);
+  if(JSON.stringify(board)!==JSON.stringify((cls.board||[]).map(x=>({n:x.n,p:x.p}))))updateDoc(cref(),{board}).catch(fail);
+}
+onAuthStateChanged(auth,async u=>{
+  stop();user=u;code=null;
+  try{
+    if(u&&!u.isAnonymous){
+      const q=await getDocs(query(collection(db,'classes'),where('owner','==',u.uid)));
+      if(!q.empty)return open(q.docs[0].id);
+    }else if(u){
+      const c=localStorage.getItem('fasly-code');
+      if(c)return open(c);
+    }
+  }catch(e){fail(e)}
+  render();
+});
+
+const board=()=>`<section><h2>🏆 لوحة الشرف</h2>${(cls.board||[]).map((x,i)=>`<div class="st">${i+1}. ${esc(x.n)}: ${x.p}</div>`).join('')||'لسه فاضية.'}</section>`;
+const grades=s=>(s.scores||[]).map((g,i)=>s.of?.[i]?g+' من '+s.of[i]:g).join('، ');
+function teacher(){
+  const m=today().slice(0,7);
+  return `<section><h2>كود الفصل</h2><div class="code">${esc(code)}</div></section>
+<section><h2>الطلبات</h2>${students.filter(s=>!s.ok).map(s=>`<div class="st">${esc(s.name)} ${btn('yes',s.id,'قبول')}${btn('no',s.id,'رفض')}</div>`).join('')||'مفيش طلبات.'}</section>
+<section><h2>الطلاب</h2><label>الامتحان من كام؟<input type="number" min="1" id="max" placeholder="مثلاً 20" value="${esc(cls.max)}"></label>${students.filter(s=>s.ok).map(s=>`<div class="st"><b>${esc(s.name)}</b> (غياب: ${Object.values(s.att||{}).filter(x=>!x).length})<br>
+${btn('here',s.id,'حاضر',s.att?.[today()]===true)}${btn('away',s.id,'غايب',s.att?.[today()]===false)}${btn('pay',s.id,s.paid?.[m]?'دفع ✓':'لسه مدفعش',s.paid?.[m])}
+<input type="number" min="0" id="g${s.id}" placeholder="درجة">${btn('grade',s.id,'سجّل الدرجة')} ${esc(grades(s))}
+<input id="p${s.id}" placeholder="رقم ولي الأمر" value="${esc(priv[s.id]?.phone)}"><input id="n${s.id}" placeholder="ملاحظة (الطالب مش بيشوفها)" value="${esc(priv[s.id]?.note)}">${btn('info',s.id,'احفظ البيانات')}
+${s.ask?`<p>💬 ${esc(s.ask.q)}</p><input id="r${s.id}" value="${esc(s.ask.r)}" placeholder="ردك">${btn('reply',s.id,'ابعت الرد')}`:''}</div>`).join('')||'لسه مفيش طلاب.'}</section>
+<section><h2>إعلان</h2><textarea id="news">${esc(cls.news)}</textarea>${btn('news','','انشر')}</section>
+<section><h2>درس جديد</h2><input id="lt" placeholder="العنوان"><textarea id="lx" placeholder="الشرح"></textarea><input id="lq" placeholder="سؤال (اختياري)"><input id="la" placeholder="الإجابة الصح"><input id="lb" placeholder="إجابة غلط">${btn('add','','انشر الدرس')}
+${(cls.lessons||[]).map(l=>`<div class="st">${esc(l.t)} ${btn('dl',l.id,'امسح')}</div>`).join('')}</section>${board()}`;
+}
+function student(){
+  if(!me.ok)return `<section>أهلاً ${esc(me.name)}، طلبك مستني موافقة المدرس.</section>`;
+  return `${cls.news?`<section><h2>📢 إعلان</h2><p>${esc(cls.news)}</p></section>`:''}
+<section><h2>${esc(me.name)}</h2>الدرجات: ${esc(grades(me)||'لسه')}<br>النقاط: ${points(me)}</section>
+${(cls.lessons||[]).map(l=>`<section><h2>${esc(l.t)}</h2><p>${esc(l.x)}</p>${l.q?`<b>${esc(l.q)}</b><br>${l.opts.map((o,i)=>`<button data-a="ans" data-id="${l.id}" data-i="${i}" ${me.ans?.[l.id]?'disabled':''}>${esc(o)}</button>`).join('')} ${me.ans?.[l.id]?(me.ans[l.id]===l.a?'✅ صح':'❌ الصح: '+esc(l.a)):''}`:''}</section>`).join('')}
+<section><h2>اسأل المدرس</h2><textarea id="q"></textarea>${btn('ask','','ابعت')}${me.ask?`<p>${esc(me.ask.q)}\n${me.ask.r?'✅ '+esc(me.ask.r):'⏳ مستني الرد'}</p>`:''}</section>${board()}`;
+}
+function render(){
+  const typed=[...document.querySelectorAll('#app input,#app textarea')].filter(x=>x.value!==x.defaultValue).map(x=>[x.id,x.value]);
+  const focus=document.activeElement?.id;
+  let h;
+  if(!user)h=`<section><h2>أنا مدرس</h2><input id="em" type="email" placeholder="الإيميل"><input id="pw" type="password" placeholder="الباسورد (6 حروف على الأقل)">${btn('login','','دخول')}${btn('signup','','حساب جديد')}</section>
+<section><h2>أنا طالب</h2><input id="nm" placeholder="اسمك"><input id="cd" placeholder="كود الفصل">${btn('join','','ابعت طلب الانضمام')}</section>`;
+  else if(isTeacher())h=cls?teacher():`<section><input id="cn" placeholder="اسم الفصل">${btn('create','','اعمل الفصل')}</section>`;
+  else h=cls&&me?student():`<section>بيحمّل...</section>`;
+  $('app').innerHTML=h+(user?btn('out','','خروج'):'');
+  typed.forEach(([id,val])=>{if($(id))$(id).value=val});
+  if(focus)$(focus)?.focus();
+}
+const clear=(...ids)=>ids.forEach(i=>{if($(i))$(i).value=$(i).defaultValue});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;
+  const {a,id,i}=b.dataset,s=students.find(x=>x.id===id);
+  $('err').textContent='';
+  try{
+    if(a==='login')await signInWithEmailAndPassword(auth,v('em'),$('pw').value);
+    if(a==='signup')await createUserWithEmailAndPassword(auth,v('em'),$('pw').value);
+    if(a==='join'){
+      const name=v('nm'),c=v('cd').toUpperCase();if(!name||!c)return;
+      const {user:u}=await signInAnonymously(auth);
+      if(!(await getDoc(doc(db,'classes',c))).exists()){$('err').textContent='الكود غلط.';await signOut(auth);return}
+      user=u;code=c;localStorage.setItem('fasly-code',c);
+      const r=sref(u.uid);
+      if(!(await getDoc(r)).exists())await setDoc(r,{name,ok:false});
+      open(c);
+    }
+    if(a==='out'){if(user.isAnonymous&&!confirm('لو خرجت هتحتاج تنضم من جديد. تخرج؟'))return;localStorage.removeItem('fasly-code');await signOut(auth)}
+    if(a==='create'){
+      if(!v('cn'))return;
+      const c=Math.random().toString(36).slice(2,8).toUpperCase();
+      await setDoc(doc(db,'classes',c),{owner:user.uid,name:v('cn'),lessons:[],board:[]});open(c);
+    }
+    if(a==='yes')await updateDoc(sref(id),{ok:true});
+    if(a==='no')await deleteDoc(sref(id));
+    if(a==='here'||a==='away')await updateDoc(sref(id),{['att.'+today()]:a==='here'});
+    if(a==='pay'){const m=today().slice(0,7);await updateDoc(sref(id),{['paid.'+m]:!s.paid?.[m]})}
+    if(a==='grade'){
+      const g=v('g'+id),max=Number(v('max'));
+      if(!(max>0)){$('err').textContent='اكتب الامتحان من كام الأول.';alert($('err').textContent);return}
+      if(g===''||g<0||Number(g)>max){alert('الدرجة لازم تكون من 0 لحد '+max);return}
+      const old=s.scores||[],of=old.map((x,i)=>s.of?.[i]||0);
+      clear('g'+id);
+      await updateDoc(sref(id),{scores:[...old,Number(g)],of:[...of,max]});
+      await updateDoc(cref(),{max});
+    }
+    if(a==='info')await setDoc(doc(db,'classes',code,'private',id),{phone:v('p'+id),note:v('n'+id)});
+    if(a==='reply')await updateDoc(sref(id),{'ask.r':v('r'+id)});
+    if(a==='news')await updateDoc(cref(),{news:v('news')});
+    if(a==='add'){
+      const t=v('lt'),x=v('lx'),q=v('lq'),ok=v('la'),no=v('lb');
+      if(!t||!x||(q&&(!ok||!no))){$('err').textContent='اكتب العنوان والشرح، ومع السؤال إجابة صح وغلط.';return}
+      const l={id:String(Date.now()),t,x,q,a:ok,opts:Math.random()<.5?[ok,no]:[no,ok]};
+      clear('lt','lx','lq','la','lb');
+      await updateDoc(cref(),{lessons:[l,...(cls.lessons||[])]});
+    }
+    if(a==='dl')await updateDoc(cref(),{lessons:cls.lessons.filter(l=>l.id!==id)});
+    if(a==='ans')await updateDoc(sref(user.uid),{['ans.'+id]:cls.lessons.find(l=>l.id===id).opts[i]});
+    if(a==='ask'){const q=v('q');if(!q)return;clear('q');await updateDoc(sref(user.uid),{ask:{q,r:''}})}
+  }catch(err){fail(err)}
+});
+</script>
+</body>
+</html>
